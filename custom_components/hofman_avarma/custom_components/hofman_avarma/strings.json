@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Hofman Avarma",
+        "description": "Set up the heat pump over Modbus TCP. Select a Home Assistant electricity power sensor in W or kW for COP and seasonal efficiency.",
+        "data": {"host": "Modbus host", "port": "TCP port", "slave": "Modbus device address", "meter": "Electric power entity"}
+      }
+    },
+    "error": {"cannot_connect": "Could not read the heat pump. Check the IP address, port and Modbus device address."},
+    "abort": {"single_instance_allowed": "Hofman Avarma is already set up."}
+  }
+}

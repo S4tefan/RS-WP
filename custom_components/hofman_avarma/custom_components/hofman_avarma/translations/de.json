@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Hofman Avarma",
+        "description": "Richte die Wärmepumpe per Modbus TCP ein. Für COP und JAZ wird ein Home-Assistant-Leistungssensor in W oder kW verwendet.",
+        "data": {"host": "IP-Adresse", "port": "TCP-Port", "slave": "Modbus-Geräteadresse", "meter": "Entitäts-ID der elektrischen Leistung"}
+      }
+    },
+    "error": {"cannot_connect": "Die Wärmepumpe antwortet nicht auf die Modbus-Abfrage. Prüfe IP-Adresse, Port und Geräteadresse."},
+    "abort": {"single_instance_allowed": "Hofman Avarma ist bereits eingerichtet."}
+  }
+}
