@@ -10,8 +10,8 @@
     "modbus",
     "panel_custom"
   ],
-  "documentation": "https://github.com/S4tefan/rs-wp",
+  "documentation": "https://github.com/S4tefan/RS-WP",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/S4tefan/rs-wp/issues",
-  "version": "2.0.1"
+  "issue_tracker": "https://github.com/S4tefan/RS-WP/issues",
+  "version": "2.0.2"
 }

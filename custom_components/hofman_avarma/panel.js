@@ -58,6 +58,7 @@ class HofmanAvarmaPanel extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     this.refresh();
+    this.loadEntityBindings();
   }
 
   set narrow(narrow) {
@@ -66,13 +67,41 @@ class HofmanAvarmaPanel extends HTMLElement {
   }
 
   set panel(panel) {
-    this.entities = panel?.config?.entities ?? {};
+    this.panelEntities = panel?.config?.entities ?? {};
     this.refresh();
   }
 
   connectedCallback() {
+    for (const property of ["hass", "panel", "narrow"]) {
+      if (Object.hasOwn(this, property)) {
+        const value = this[property];
+        delete this[property];
+        this[property] = value;
+      }
+    }
     if (!this.shadowRoot) this.render();
     this.refresh();
+    this.loadEntityBindings();
+  }
+
+  get entities() {
+    return this.registryEntities ?? this.panelEntities ?? {};
+  }
+
+  async loadEntityBindings() {
+    if (!this.isConnected || !this._hass?.callWS || this.loadingBindings ||
+        this.loadedBindings || Date.now() < (this.retryBindingsAt ?? 0)) return;
+    this.loadingBindings = true;
+    try {
+      this.registryEntities = await this._hass.callWS({ type: "hofman_avarma/entities" });
+      this.loadedBindings = true;
+    } catch (error) {
+      this.retryBindingsAt = Date.now() + 15000;
+      this.bindingError = error?.message ?? "Zuordnung konnte nicht geladen werden.";
+    } finally {
+      this.loadingBindings = false;
+      this.refresh();
+    }
   }
 
   render() {
@@ -83,6 +112,7 @@ class HofmanAvarmaPanel extends HTMLElement {
       <main>
         <h1>Arbeitsstatus</h1>
         <p>Wärmepumpe · Livewerte</p>
+        <p class="data-status" role="status" hidden></p>
         <section class="scheme" aria-label="Anlagenschema">
           <div class="chain">
             <article class="air">
@@ -192,6 +222,13 @@ class HofmanAvarmaPanel extends HTMLElement {
     const menu = this.shadowRoot.querySelector("ha-menu-button");
     menu.hass = this._hass;
     menu.narrow = Boolean(this._narrow);
+    const dataStatus = this.shadowRoot.querySelector(".data-status");
+    const configured = ["outside", "supply", "return", "flow"].some(key => this.entities[key]);
+    const receiving = ["outside", "supply", "return", "flow"].some(key => this.available(key));
+    dataStatus.hidden = receiving;
+    dataStatus.textContent = configured
+      ? "Die zugeordneten Modbus-Entitäten liefern derzeit keine verfügbaren Messwerte."
+      : this.bindingError ?? "Entitäten werden geladen …";
     const supply = this.numeric("supply");
     const returnTemp = this.numeric("return");
     for (const output of this.outputs) {
