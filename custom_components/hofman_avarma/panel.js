@@ -3,7 +3,6 @@ const numberFormat = new Intl.NumberFormat("de-AT", { maximumFractionDigits: 2 }
 const thermalSeries = [
   { key: "outside", label: "Außentemperatur", unit: "°C", color: "#77c9ff" },
   { key: "supply", label: "Vorlauf", unit: "°C", color: "#ffbf66" },
-  { key: "cop", label: "COP", unit: "", color: "#ce9dff" },
   { key: "thermalPower", label: "Wärmeleistung", unit: "kW", color: "#7de3ca" },
 ];
 
@@ -51,6 +50,7 @@ const styles = `
   .consumption.expanded{position:fixed;inset:0;z-index:10;overflow:auto;margin:0;border-radius:0}
   .consumption.expanded canvas{height:clamp(210px,52vh,650px)}
   .chart-reading{white-space:normal}
+  .temperature-chart{border-top:1px solid var(--border);padding-top:16px;margin-top:18px}
   .chart-summary{margin:8px 0 0;padding:12px;background:#0e1a29;border-radius:8px;color:#e8f0f9}
   .efficiency{margin-bottom:16px}
   .efficiency-data{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:4px 24px}
@@ -112,6 +112,7 @@ class HofmanAvarmaPanel extends HTMLElement {
     if (!this.shadowRoot) this.render();
     this.chartObserver ??= new ResizeObserver(() => this.drawConsumption());
     this.chartObserver.observe(this.chart);
+    this.chartObserver.observe(this.temperatureCanvas);
     this.refresh();
     this.loadEntityBindings();
     this.loadConsumption();
@@ -233,6 +234,12 @@ class HofmanAvarmaPanel extends HTMLElement {
           <output class="chart-reading"></output>
           <canvas tabindex="0" aria-label="Verlauf. Mit den Pfeiltasten Messpunkte wählen."></canvas>
           <p class="chart-summary" role="status"></p>
+          <div class="temperature-chart">
+            <h2>Temperaturen</h2>
+            <div class="chart-series temperature-series" role="group" aria-label="Temperaturmessreihen"></div>
+            <output class="chart-reading temperature-reading"></output>
+            <canvas class="temperature-canvas" tabindex="0" aria-label="Temperaturverlauf in Grad Celsius. Mit den Pfeiltasten Messpunkte wählen."></canvas>
+          </div>
         </section>
         <section class="box">
           <h2>Betriebsdaten</h2>
@@ -253,6 +260,9 @@ class HofmanAvarmaPanel extends HTMLElement {
         </section>
       </main>`;
     this.chart = root.querySelector("canvas");
+    this.temperatureCanvas = root.querySelector(".temperature-canvas");
+    this.temperatureReading = root.querySelector(".temperature-reading");
+    this.temperatureSeries = root.querySelector(".temperature-series");
     this.chartDate = root.querySelector(".chart-date");
     this.chartLegend = root.querySelector(".chart-legend");
     this.chartReading = root.querySelector(".chart-reading");
@@ -267,39 +277,46 @@ class HofmanAvarmaPanel extends HTMLElement {
     this.chartSeries = root.querySelector(".chart-series");
     this.hiddenSeries = new Set();
     this.chartWindow = { left: 0, span: 1 };
-    const pointers = new Map();
-    const fraction = event => Math.max(0, Math.min(1,
-      (event.clientX - this.chart.getBoundingClientRect().left - 43) / (this.chart.clientWidth - 61)));
-    this.chart.addEventListener("wheel", event => {
-      if (!this.chartData) return;
-      event.preventDefault();
-      this.zoomConsumption(event.deltaY > 0 ? 1.25 : 0.8, fraction(event));
-    }, { passive: false });
-    this.chart.addEventListener("pointerdown", event => {
-      this.chart.setPointerCapture(event.pointerId);
-      pointers.set(event.pointerId, fraction(event));
-      if (pointers.size === 1) this.selectConsumptionFraction(fraction(event));
-    });
-    this.chart.addEventListener("pointermove", event => {
-      const current = fraction(event);
-      const previous = pointers.get(event.pointerId);
-      const other = [...pointers].find(([id]) => id !== event.pointerId)?.[1];
-      if (previous !== undefined) {
-        if (other !== undefined) {
-          const distance = Math.abs(current - other);
-          const oldDistance = Math.abs(previous - other);
-          if (distance > 0.01 && oldDistance > 0.01) {
-            this.zoomConsumption(oldDistance / distance, (current + other) / 2);
-          }
-        } else if (this.chartWindow.span < 1) {
-          this.setConsumptionWindow(this.chartWindow.left + (previous - current) * this.chartWindow.span,
-            this.chartWindow.span);
-        } else this.selectConsumptionFraction(current);
-        pointers.set(event.pointerId, current);
-      } else if (event.pointerType === "mouse") this.selectConsumptionFraction(current);
-    });
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-      this.chart.addEventListener(type, event => pointers.delete(event.pointerId));
+    for (const canvas of [this.chart, this.temperatureCanvas]) {
+      const pointers = new Map();
+      const fraction = event => Math.max(0, Math.min(1,
+        (event.clientX - canvas.getBoundingClientRect().left - 43) / (canvas.clientWidth - 61)));
+      canvas.addEventListener("wheel", event => {
+        if (!this.chartData) return;
+        event.preventDefault();
+        this.zoomConsumption(event.deltaY > 0 ? 1.25 : 0.8, fraction(event));
+      }, { passive: false });
+      canvas.addEventListener("pointerdown", event => {
+        canvas.setPointerCapture(event.pointerId);
+        pointers.set(event.pointerId, fraction(event));
+        if (pointers.size === 1) this.selectConsumptionFraction(fraction(event));
+      });
+      canvas.addEventListener("pointermove", event => {
+        const current = fraction(event);
+        const previous = pointers.get(event.pointerId);
+        const other = [...pointers].find(([id]) => id !== event.pointerId)?.[1];
+        if (previous !== undefined) {
+          if (other !== undefined) {
+            const distance = Math.abs(current - other);
+            const oldDistance = Math.abs(previous - other);
+            if (distance > 0.01 && oldDistance > 0.01) {
+              this.zoomConsumption(oldDistance / distance, (current + other) / 2);
+            }
+          } else if (this.chartWindow.span < 1) {
+            this.setConsumptionWindow(this.chartWindow.left + (previous - current) * this.chartWindow.span,
+              this.chartWindow.span);
+          } else this.selectConsumptionFraction(current);
+          pointers.set(event.pointerId, current);
+        }
+      });
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+        canvas.addEventListener(type, event => pointers.delete(event.pointerId));
+      }
+      canvas.addEventListener("keydown", event => {
+        if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        event.preventDefault();
+        this.selectConsumptionPoint(this.chartIndex + (event.key === "ArrowRight" ? 1 : -1));
+      });
     }
     const expand = root.querySelector('[data-zoom="expand"]');
     const card = root.querySelector(".consumption");
@@ -315,11 +332,6 @@ class HofmanAvarmaPanel extends HTMLElement {
     card.addEventListener("keydown", event => {
       if (event.key === "Escape" && card.classList.contains("expanded")) toggleExpanded();
     });
-    this.chart.addEventListener("keydown", event => {
-      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-      event.preventDefault();
-      this.selectConsumptionPoint(this.chartIndex + (event.key === "ArrowRight" ? 1 : -1));
-    });
     this.chartSummary = root.querySelector(".chart-summary");
     this.periodButtons = [...root.querySelectorAll("[data-consumption]")];
     for (const button of this.periodButtons) {
@@ -332,7 +344,7 @@ class HofmanAvarmaPanel extends HTMLElement {
         this.loadConsumption(true);
       });
     }
-    this.outputs = [...root.querySelectorAll("output")];
+    this.outputs = [...root.querySelectorAll("output[data-key]")];
     this.switches = [...root.querySelectorAll("[data-switch]")];
     this.heatForm = root.querySelector(".heat-form");
     this.heatInput = this.heatForm.querySelector("input");
@@ -402,7 +414,11 @@ class HofmanAvarmaPanel extends HTMLElement {
     if (!force && requestKey === this.consumptionRequestKey &&
         now.getTime() < this.nextConsumptionRefresh) return;
 
-    if (requestKey !== this.consumptionRequestKey) this.chartWindow = { left: 0, span: 1 };
+    const samePeriod = requestKey === this.consumptionRequestKey;
+    if (!samePeriod) {
+      this.chartWindow = { left: 0, span: 1 };
+      this.chartSelectedTime = undefined;
+    }
     const request = Symbol();
     this.consumptionRequest = request;
     this.consumptionRequestKey = requestKey;
@@ -413,11 +429,15 @@ class HofmanAvarmaPanel extends HTMLElement {
       timeZone: "UTC", year: "numeric", ...(view !== "year" && { month: "long" }),
       ...(dayView && { day: "numeric" }),
     }).format(calendarStart);
-    this.chartLegend.textContent = "Messreihen mit eigener Skala je Einheit";
+    this.chartLegend.textContent = dayView ? "Leistung · kW" : "Stromverbrauch und mittlere Wärmeleistung";
     this.chartSummary.textContent = "Verbrauchsdaten werden geladen …";
-    this.chartReading.textContent = "";
+    if (!samePeriod) {
+      this.chartReading.textContent = "";
+      this.temperatureReading.textContent = "";
+    }
     this.chartData = null;
     this.chartSeries.replaceChildren();
+    this.temperatureSeries.replaceChildren();
     this.drawConsumption();
 
     const statistics = async (id, period, type, units, signed = false) => {
@@ -472,6 +492,7 @@ class HofmanAvarmaPanel extends HTMLElement {
         const failed = [energy, power, ...measurements].some(result => result.status === "rejected");
         this.chartReading.textContent = failed
           ? "Diagrammdaten konnten nicht geladen werden." : "Keine Diagrammdaten vorhanden.";
+        this.temperatureReading.textContent = this.chartReading.textContent;
         return;
       }
       const rangeStart = allTime ? times[0] : start;
@@ -494,9 +515,10 @@ class HofmanAvarmaPanel extends HTMLElement {
           button.setAttribute("aria-pressed", String(!this.hiddenSeries.has(item.key)));
           this.selectConsumptionPoint(this.chartIndex);
         };
-        this.chartSeries.append(button);
+        (item.unit === "°C" ? this.temperatureSeries : this.chartSeries).append(button);
       }
-      this.selectConsumptionPoint(times.length - 1);
+      const selectedIndex = times.indexOf(this.chartSelectedTime);
+      this.selectConsumptionPoint(selectedIndex < 0 ? times.length - 1 : selectedIndex);
     } catch {
       if (request === this.consumptionRequest) {
         this.chartSummary.textContent = "Die Verbrauchsdaten konnten nicht geladen werden.";
@@ -531,16 +553,27 @@ class HofmanAvarmaPanel extends HTMLElement {
     const { times, series, label } = this.chartData;
     this.chartIndex = Math.max(0, Math.min(times.length - 1, index));
     const time = times[this.chartIndex];
-    const values = series.filter(item => !this.hiddenSeries.has(item.key)).map(item => {
-      const point = item.points.find(point => point.time === time);
-      return point ? `${item.label} ${numberFormat.format(point.value)} ${item.unit}`.trim() : "";
-    }).filter(Boolean);
-    this.chartReading.textContent = [label.format(time), ...values].join(" · ");
+    this.chartSelectedTime = time;
+    for (const [reading, temperature] of [[this.chartReading, false], [this.temperatureReading, true]]) {
+      const shown = series.filter(item => (item.unit === "°C") === temperature &&
+        !this.hiddenSeries.has(item.key) && item.points.length);
+      const values = shown.map(item => {
+        const point = item.points.find(point => point.time === time);
+        return point ? `${item.label} ${numberFormat.format(point.value)} ${item.unit}` : "";
+      }).filter(Boolean);
+      reading.textContent = shown.length
+        ? [label.format(time), ...values].join(" · ")
+        : temperature ? "Keine Temperaturkurve sichtbar." : "Keine Leistungskurve sichtbar.";
+    }
     this.drawConsumption();
   }
 
   drawConsumption() {
-    const canvas = this.chart;
+    this.drawConsumptionCanvas(this.chart, false);
+    this.drawConsumptionCanvas(this.temperatureCanvas, true);
+  }
+
+  drawConsumptionCanvas(canvas, temperature) {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     if (width < 85 || height < 75) return;
@@ -555,13 +588,18 @@ class HofmanAvarmaPanel extends HTMLElement {
     const { left, span } = this.chartWindow;
     const x0 = 43, x1 = width - 18, y0 = 26, y1 = height - 31;
     const x = time => x0 + ((time - rangeStart) / duration - left) / span * (x1 - x0);
-    const visible = series.filter(item => !this.hiddenSeries.has(item.key) && item.points.length);
+    const visible = series.filter(item => (item.unit === "°C") === temperature &&
+      !this.hiddenSeries.has(item.key) && item.points.length);
     const primaryUnit = visible[0]?.unit;
     const scales = new Map();
     for (const item of visible) {
-      const [low, high] = scales.get(item.unit) ?? [0, 0.1];
+      const [low, high] = scales.get(item.unit) ?? (temperature ? [Infinity, -Infinity] : [0, 0.1]);
       scales.set(item.unit, item.points.reduce(([min, max], point) =>
         [Math.min(min, point.value), Math.max(max, point.value)], [low, high]));
+    }
+    if (temperature && scales.has("°C")) {
+      const [low, high] = scales.get("°C");
+      scales.set("°C", [Math.floor(low - 1), Math.ceil(high + 1)]);
     }
     const [min, max] = scales.get(primaryUnit) ?? [0, 1];
     ctx.font = "12px system-ui";
