@@ -1,11 +1,5 @@
 const numberFormat = new Intl.NumberFormat("de-AT", { maximumFractionDigits: 2 });
 
-const consumptionPeriods = {
-  day: { period: "hour", lookbackDays: 2, keyLength: 10, label: { hour: "2-digit", minute: "2-digit" } },
-  month: { period: "day", lookbackDays: 33, keyLength: 7, label: { day: "2-digit", month: "2-digit" } },
-  year: { period: "month", lookbackDays: 367, keyLength: 4, label: { month: "short" } },
-};
-
 const styles = `
   :host{display:block;height:100%;overflow:auto;background:#0b1420;color:#e8f0f9;
     font:15px system-ui,sans-serif;color-scheme:dark;--border:#2c4054}
@@ -35,12 +29,15 @@ const styles = `
   output{font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
   article output{color:var(--accent)}
   .consumption{margin-bottom:16px}
-  .chart-bars{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(58px,1fr);
-    gap:6px;overflow-x:auto;margin:8px 0 0;padding:0 0 8px;list-style:none}
-  .chart-bars li{display:grid;grid-template-rows:auto 100px auto;gap:4px;text-align:center;font-size:12px}
-  .chart-bar{display:flex;align-items:end;justify-content:center}
-  .chart-bar span{width:70%;background:#7de3ca;border-radius:4px 4px 0 0}
-  .chart-summary{margin:0;color:#e8f0f9}
+  .consumption .controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;background:#0e1a29;border-radius:10px}
+  .consumption .controls button{padding-inline:2px}
+  .chart-nav{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;text-align:center;gap:8px;margin:12px 0}
+  .chart-nav button{padding:0;font-size:23px}
+  .chart-legend{display:flex;align-items:center;gap:8px;margin:14px 0 4px;color:#e8f0f9}
+  .chart-legend::before{content:"";width:10px;height:10px;border-radius:50%;background:#ff8c82}
+  .chart-reading{display:block;color:#b4c6d9;min-height:1.4em;font-size:13px}
+  .consumption canvas{display:block;width:100%;height:clamp(210px,42vw,340px);touch-action:pan-y}
+  .chart-summary{margin:8px 0 0;padding:12px;background:#0e1a29;border-radius:8px;color:#e8f0f9}
   .efficiency{margin-bottom:16px}
   .efficiency-data{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:4px 24px}
   .efficiency-data .row{display:grid;gap:4px}
@@ -99,9 +96,15 @@ class HofmanAvarmaPanel extends HTMLElement {
       }
     }
     if (!this.shadowRoot) this.render();
+    this.chartObserver ??= new ResizeObserver(() => this.drawConsumption());
+    this.chartObserver.observe(this.chart);
     this.refresh();
     this.loadEntityBindings();
     this.loadConsumption();
+  }
+
+  disconnectedCallback() {
+    this.chartObserver?.disconnect();
   }
 
   get entities() {
@@ -198,9 +201,17 @@ class HofmanAvarmaPanel extends HTMLElement {
             <button type="button" data-consumption="day" aria-pressed="true">Tag</button>
             <button type="button" data-consumption="month" aria-pressed="false">Monat</button>
             <button type="button" data-consumption="year" aria-pressed="false">Jahr</button>
+            <button type="button" data-consumption="all" aria-pressed="false">Gesamt</button>
           </div>
+          <div class="chart-nav">
+            <button type="button" class="chart-previous" aria-label="Vorheriger Zeitraum">‹</button>
+            <strong class="chart-date"></strong>
+            <button type="button" class="chart-next" aria-label="Nächster Zeitraum" disabled>›</button>
+          </div>
+          <p class="chart-legend"></p>
+          <output class="chart-reading"></output>
+          <canvas tabindex="0" aria-label="Verlauf. Mit den Pfeiltasten Messpunkte wählen."></canvas>
           <p class="chart-summary" role="status"></p>
-          <ul class="chart-bars" aria-label="Verbrauch je Intervall in kWh"></ul>
         </section>
         <section class="box">
           <h2>Betriebsdaten</h2>
@@ -220,12 +231,40 @@ class HofmanAvarmaPanel extends HTMLElement {
           </details>
         </section>
       </main>`;
-    this.chartBars = root.querySelector(".chart-bars");
+    this.chart = root.querySelector("canvas");
+    this.chartDate = root.querySelector(".chart-date");
+    this.chartLegend = root.querySelector(".chart-legend");
+    this.chartReading = root.querySelector(".chart-reading");
+    this.chartPrevious = root.querySelector(".chart-previous");
+    this.chartNext = root.querySelector(".chart-next");
+    for (const [button, step] of [[this.chartPrevious, -1], [this.chartNext, 1]]) {
+      button.addEventListener("click", () => {
+        this.consumptionOffset = Math.min(0, (this.consumptionOffset ?? 0) + step);
+        this.loadConsumption(true);
+      });
+    }
+    this.chart.addEventListener("pointermove", event => {
+      if (!this.chartData) return;
+      const { points, position } = this.chartData;
+      const target = (event.offsetX - 43) / (this.chart.clientWidth - 61);
+      let closest = 0;
+      for (let i = 1; i < points.length; i++) {
+        if (Math.abs(position(points[i].time) - target) <
+            Math.abs(position(points[closest].time) - target)) closest = i;
+      }
+      this.selectConsumptionPoint(closest);
+    });
+    this.chart.addEventListener("keydown", event => {
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      event.preventDefault();
+      this.selectConsumptionPoint(this.chartIndex + (event.key === "ArrowRight" ? 1 : -1));
+    });
     this.chartSummary = root.querySelector(".chart-summary");
     this.periodButtons = [...root.querySelectorAll("[data-consumption]")];
     for (const button of this.periodButtons) {
       button.addEventListener("click", () => {
         this.consumptionView = button.dataset.consumption;
+        this.consumptionOffset = 0;
         for (const choice of this.periodButtons) {
           choice.setAttribute("aria-pressed", String(choice === button));
         }
@@ -262,18 +301,43 @@ class HofmanAvarmaPanel extends HTMLElement {
   }
 
   async loadConsumption(force = false) {
-    const entityId = this.entities.meterEnergy;
-    if (!this.isConnected || !this.chartBars || !this._hass?.callWS || !entityId) return;
+    const energyId = this.entities.meterEnergy;
+    if (!this.isConnected || !this.chart || !this._hass?.callWS || !energyId) return;
 
     const view = this.consumptionView ?? "day";
-    const { period, lookbackDays, keyLength, label } = consumptionPeriods[view];
-    const now = new Date();
     const timeZone = this._hass.config.time_zone;
-    const dateKey = new Intl.DateTimeFormat("sv-SE", {
+    const now = new Date();
+    const calendar = new Intl.DateTimeFormat("sv-SE", {
       timeZone, year: "numeric", month: "2-digit", day: "2-digit",
     });
-    const currentKey = dateKey.format(now).slice(0, keyLength);
-    const requestKey = `${entityId}/${view}/${currentKey}`;
+    const [year, month, day] = calendar.format(now).split("-").map(Number);
+    const offset = this.consumptionOffset ?? 0;
+    const dayView = view === "day";
+    const monthView = view === "month";
+    const allTime = view === "all";
+    const calendarStart = new Date(dayView ? Date.UTC(year, month - 1, day + offset)
+      : monthView ? Date.UTC(year, month - 1 + offset, 1) : Date.UTC(year + offset, 0, 1));
+    const calendarEnd = new Date(calendarStart);
+    if (dayView) calendarEnd.setUTCDate(calendarEnd.getUTCDate() + 1);
+    else if (monthView) calendarEnd.setUTCMonth(calendarEnd.getUTCMonth() + 1);
+    else calendarEnd.setUTCFullYear(calendarEnd.getUTCFullYear() + 1);
+
+    // Find the local date boundary in UTC, including on daylight-saving transition days.
+    const midnight = date => {
+      const key = date.toISOString().slice(0, 10);
+      let low = date.getTime() - 86400000;
+      let high = date.getTime() + 86400000;
+      while (high - low > 1) {
+        const middle = Math.floor((low + high) / 2);
+        if (calendar.format(middle) < key) low = middle;
+        else high = middle;
+      }
+      return high;
+    };
+    const start = allTime ? 0 : midnight(calendarStart);
+    const end = allTime ? now.getTime() : midnight(calendarEnd);
+    const powerId = this.entities.meterPower;
+    const requestKey = [energyId, powerId, view, start].join("/");
     if (!force && requestKey === this.consumptionRequestKey &&
         now.getTime() < this.nextConsumptionRefresh) return;
 
@@ -281,58 +345,174 @@ class HofmanAvarmaPanel extends HTMLElement {
     this.consumptionRequest = request;
     this.consumptionRequestKey = requestKey;
     this.nextConsumptionRefresh = now.getTime() + 300000;
-    this.chartBars.replaceChildren();
+    this.chartPrevious.disabled = allTime;
+    this.chartNext.disabled = allTime || offset >= 0;
+    this.chartDate.textContent = allTime ? "Gesamter Zeitraum" : new Intl.DateTimeFormat("de-AT", {
+      timeZone: "UTC", year: "numeric", ...(view !== "year" && { month: "long" }),
+      ...(dayView && { day: "numeric" }),
+    }).format(calendarStart);
+    this.chartLegend.textContent = dayView ? "Elektrische Leistung · kW" : "Stromverbrauch · kWh";
     this.chartSummary.textContent = "Verbrauchsdaten werden geladen …";
+    this.chartReading.textContent = "";
+    this.chartData = null;
+    this.drawConsumption();
 
-    try {
+    const statistics = async (id, period, type, units) => {
+      if (!id) return [];
       const result = await this._hass.callWS({
         type: "recorder/statistics_during_period",
-        start_time: new Date(now.getTime() - lookbackDays * 86400000).toISOString(),
-        end_time: now.toISOString(),
-        statistic_ids: [entityId],
-        period,
-        types: ["change"],
-        units: { energy: "kWh" },
+        start_time: new Date(start).toISOString(),
+        end_time: new Date(Math.min(end, now.getTime())).toISOString(),
+        statistic_ids: [id], period, types: [type], units,
       });
+      return (result[id] ?? [])
+        .filter(row => Number.isFinite(row.start) && row.start >= start &&
+          row.start < end && Number.isFinite(row[type]) && row[type] >= 0)
+        .map(row => ({ time: row.start, value: row[type] }))
+        .sort((a, b) => a.time - b.time);
+    };
+
+    try {
+      const energyPeriod = { day: "hour", month: "day", year: "month", all: "year" }[view];
+      const energyRequest = statistics(energyId, energyPeriod, "change", { energy: "kWh" });
+      const powerRequest = async () => {
+        const recent = now.getTime() - end < 7 * 86400000;
+        const units = { power: "kW" };
+        const fine = recent ? await statistics(powerId, "5minute", "mean", units) : [];
+        return fine.length ? { points: fine, gap: 5 * 60000 }
+          : { points: await statistics(powerId, "hour", "mean", units), gap: 3600000 };
+      };
+      const [energy, power] = await Promise.allSettled([
+        energyRequest, dayView ? powerRequest() : Promise.resolve(null),
+      ]);
       if (request !== this.consumptionRequest || !this.isConnected) return;
 
-      const rows = (result[entityId] ?? []).filter(({ start, change }) =>
-        Number.isFinite(start) && Number.isFinite(change) && change >= 0 &&
-        dateKey.format(start).slice(0, keyLength) === currentKey
-      );
-      if (!rows.length) {
-        this.chartSummary.textContent = "Für diesen Zeitraum sind keine Verbrauchsdaten vorhanden.";
+      const totals = energy.value ?? [];
+      this.chartSummary.textContent = totals.length
+        ? `${numberFormat.format(totals.reduce((sum, row) => sum + row.value, 0))} kWh im Zeitraum`
+        : "Keine Verbrauchssumme für diesen Zeitraum.";
+      const points = dayView ? power.value?.points ?? [] : totals;
+      if (!points.length) {
+        this.chartReading.textContent = (dayView ? power : energy).status === "rejected"
+          ? "Diagrammdaten konnten nicht geladen werden." : "Keine Diagrammdaten vorhanden.";
         return;
       }
 
-      const formatter = new Intl.DateTimeFormat("de-AT", { ...label, timeZone });
-      const maximum = Math.max(...rows.map(row => row.change)) || 1;
-      const total = rows.reduce((sum, row) => sum + row.change, 0);
-      this.chartSummary.textContent = `${numberFormat.format(total)} kWh erfasst`;
-
-      for (const { start, change } of rows) {
-        const name = formatter.format(start);
-        const value = numberFormat.format(change);
-        const item = document.createElement("li");
-        const amount = document.createElement("span");
-        const track = document.createElement("div");
-        const bar = document.createElement("span");
-        const caption = document.createElement("span");
-        amount.textContent = value;
-        caption.textContent = name;
-        item.title = `${name} · ${value} kWh`;
-        track.className = "chart-bar";
-        track.setAttribute("aria-hidden", "true");
-        bar.style.height = `${change / maximum * 100}%`;
-        track.append(bar);
-        item.append(amount, track, caption);
-        this.chartBars.append(item);
-      }
+      const unit = dayView ? "kW" : "kWh";
+      const label = new Intl.DateTimeFormat("de-AT", {
+        timeZone, ...(dayView ? { hour: "2-digit", minute: "2-digit" }
+          : monthView ? { day: "2-digit", month: "2-digit" }
+          : allTime ? { year: "numeric" } : { month: "short" }),
+      });
+      const yearOf = time => Number(calendar.format(time).slice(0, 4));
+      const firstYear = yearOf(points[0].time);
+      const monthLength = new Date(Date.UTC(year, month + offset, 0)).getUTCDate();
+      const position = time => {
+        if (dayView) return (time - start) / (end - start);
+        if (allTime) return (yearOf(time) - firstYear + 0.5) / (year - firstYear + 1);
+        const [, m, d] = calendar.format(time).split("-").map(Number);
+        return monthView ? (d - 0.5) / monthLength : (m - 0.5) / 12;
+      };
+      const gap = dayView ? power.value.gap : monthView ? 86400000 : allTime ? 366 * 86400000 : 31 * 86400000;
+      const ticks = Array.from({ length: 5 }, (_, i) => {
+        const fraction = i / 4;
+        if (dayView) return i === 4 ? "24:00" : label.format(start + (end - start) * fraction);
+        if (monthView) return String(1 + Math.round((monthLength - 1) * fraction));
+        if (allTime) return String(firstYear + Math.round((year - firstYear) * fraction));
+        return new Intl.DateTimeFormat("de-AT", { month: "short", timeZone: "UTC" })
+          .format(Date.UTC(2026, Math.round(11 * fraction), 1));
+      });
+      this.chartData = { points, position, label, unit, gap, ticks };
+      this.selectConsumptionPoint(points.length - 1);
     } catch {
       if (request === this.consumptionRequest) {
         this.chartSummary.textContent = "Die Verbrauchsdaten konnten nicht geladen werden.";
       }
     }
+  }
+
+  selectConsumptionPoint(index) {
+    if (!this.chartData) return;
+    const { points, label, unit } = this.chartData;
+    this.chartIndex = Math.max(0, Math.min(points.length - 1, index));
+    const { time, value } = points[this.chartIndex];
+    this.chartReading.textContent = `${label.format(time)} · ${numberFormat.format(value)} ${unit}`;
+    this.drawConsumption();
+  }
+
+  drawConsumption() {
+    const canvas = this.chart;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return;
+    const scale = window.devicePixelRatio || 1;
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    if (!this.chartData) return;
+
+    const { points, position, unit, gap, ticks } = this.chartData;
+    const left = 43;
+    const right = width - 18;
+    const top = 29;
+    const bottom = height - 31;
+    const maximum = Math.max(...points.map(point => point.value), 0.1);
+    const x = point => left + position(point.time) * (right - left);
+    const y = point => bottom - point.value / maximum * (bottom - top);
+    ctx.font = "12px system-ui";
+    ctx.fillStyle = "#b4c6d9";
+    ctx.strokeStyle = "#2c4054";
+    ctx.fillText(unit, 6, 14);
+    for (let i = 0; i <= 4; i++) {
+      const gridY = bottom - (bottom - top) * i / 4;
+      const gridX = left + (right - left) * i / 4;
+      ctx.beginPath();
+      ctx.moveTo(left, gridY);
+      ctx.lineTo(right, gridY);
+      ctx.moveTo(gridX, top);
+      ctx.lineTo(gridX, bottom);
+      ctx.stroke();
+      ctx.textAlign = "right";
+      ctx.fillText(numberFormat.format(maximum * i / 4), left - 5, gridY + 4, left - 6);
+      ctx.textAlign = "center";
+      ctx.fillText(ticks[i], gridX, bottom + 20);
+    }
+
+    const fill = ctx.createLinearGradient(0, top, 0, bottom);
+    fill.addColorStop(0, "#ff8c827d");
+    fill.addColorStop(1, "#ff8c820d");
+    const groups = [[]];
+    for (const point of points) {
+      const last = groups.at(-1).at(-1);
+      if (last && point.time - last.time > gap * 1.12) groups.push([]);
+      groups.at(-1).push(point);
+    }
+    for (const group of groups) {
+      ctx.beginPath();
+      ctx.moveTo(x(group[0]), y(group[0]));
+      for (const point of group.slice(1)) ctx.lineTo(x(point), y(point));
+      ctx.strokeStyle = "#ff8c82";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.lineTo(x(group.at(-1)), bottom);
+      ctx.lineTo(x(group[0]), bottom);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+
+    const selected = points[this.chartIndex] ?? points.at(-1);
+    ctx.beginPath();
+    ctx.moveTo(x(selected), top);
+    ctx.lineTo(x(selected), bottom);
+    ctx.strokeStyle = "#90a8bd";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x(selected), y(selected), 4, 0, Math.PI * 2);
+    ctx.fillStyle = "#ff8c82";
+    ctx.fill();
   }
 
   openHeatControl() {
