@@ -33,12 +33,10 @@ const styles = `
   .efficiency-data output{font-size:23px;color:#7de3ca}
   .sections{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   .controls{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
-  button,input{font:inherit;border:1px solid #45617c;background:#1a3047;color:#fff;
+  button{font:inherit;border:1px solid #45617c;background:#1a3047;color:#fff;
     border-radius:8px;min-height:44px;padding:8px 12px}
   button{cursor:pointer} button:disabled{opacity:.55;cursor:default}
   button[aria-pressed=true]{background:#244f50;border-color:#76d5c2}
-  form{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin-top:8px}
-  label{display:grid;gap:4px;color:#bccedf} input{width:100px}
   :focus-visible{outline:2px solid #8ad5ff;outline-offset:3px}
   .message{margin:12px 0 0;min-height:1.4em}
   details{margin-top:16px} summary{cursor:pointer;font-weight:650;padding:4px 0}
@@ -161,10 +159,7 @@ class HofmanAvarmaPanel extends HTMLElement {
               <button type="button" data-switch="auto">Auto-Frequenz</button>
             </div>
             ${row("setHeat", "Heizsollwert laut Wärmepumpe", "°C")}
-            <form>
-              <label>Neuer Sollwert (°C)<input type="number" min="0" max="50" step="1" required></label>
-              <button type="submit">Übernehmen</button>
-            </form>
+            <button type="button" class="heat-control">Heizsollwert ändern</button>
             <p class="message" role="status"></p>
           </section>
           <section class="box">
@@ -188,17 +183,20 @@ class HofmanAvarmaPanel extends HTMLElement {
       </main>`;
     this.outputs = [...root.querySelectorAll("output")];
     this.switches = [...root.querySelectorAll("[data-switch]")];
-    this.input = root.querySelector("input");
-    this.formButton = root.querySelector('[type="submit"]');
+    this.heatButton = root.querySelector(".heat-control");
     this.message = root.querySelector(".message");
     this.switches.forEach(button => button.addEventListener("click", () => this.toggle(button.dataset.switch)));
-    root.querySelector("form").addEventListener("submit", event => {
-      event.preventDefault();
-      const value = this.input.valueAsNumber;
-      if (Number.isInteger(value) && value >= 0 && value <= 50 && this.available("heatControl")) {
-        this.call("heatControl", "number", "set_value", { value });
-      }
-    });
+    this.heatButton.addEventListener("click", () => this.openHeatControl());
+  }
+
+  openHeatControl() {
+    const entityId = this.entities.heatControl;
+    if (!entityId?.startsWith("number.") || !this.available("heatControl")) return;
+    this.dispatchEvent(new CustomEvent("hass-more-info", {
+      detail: { entityId },
+      bubbles: true,
+      composed: true,
+    }));
   }
 
   state(key) {
@@ -257,10 +255,7 @@ class HofmanAvarmaPanel extends HTMLElement {
       button.setAttribute("aria-pressed", String(value === "on"));
       button.textContent = `${label} · ${value === "on" ? "Ein" : value === "off" ? "Aus" : "—"}`;
     }
-    this.input.disabled = !this.available("heatControl");
-    this.formButton.disabled = this.input.disabled || Boolean(this.pending);
-    const current = this.numeric("setHeat");
-    this.input.placeholder = current === null ? "0–50" : String(current);
+    this.heatButton.disabled = !this.available("heatControl") || Boolean(this.pending);
     if (!this.available("heatControl") && !this.message.textContent) {
       this.message.textContent = "Sollwertsteuerung derzeit nicht verfügbar.";
     } else if (this.available("heatControl") &&
@@ -287,7 +282,6 @@ class HofmanAvarmaPanel extends HTMLElement {
     try {
       await this._hass.callService(domain, service, { entity_id: this.entities[key], ...fields });
       this.message.textContent = "Befehl gesendet. Den Gerätezustand zeigen die Livewerte.";
-      if (key === "heatControl") this.input.value = "";
     } catch (error) {
       this.message.textContent = `Befehl fehlgeschlagen: ${error?.message || "Home Assistant meldet einen Fehler."}`;
     } finally {

@@ -71,7 +71,7 @@ async def async_setup_entry(hass, entry):
         webcomponent_name="hofman-avarma-panel",
         sidebar_title="Hofman Avarma",
         sidebar_icon="mdi:heat-pump",
-        module_url=f"{MODULE_URL}?v=2.0.2",
+        module_url=f"{MODULE_URL}?v=2.0.3",
         config={"entities": entities},
     )
     return True
