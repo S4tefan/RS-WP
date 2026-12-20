@@ -1,5 +1,11 @@
 const numberFormat = new Intl.NumberFormat("de-AT", { maximumFractionDigits: 2 });
 
+const consumptionPeriods = {
+  day: { period: "hour", lookbackDays: 2, keyLength: 10, label: { hour: "2-digit", minute: "2-digit" } },
+  month: { period: "day", lookbackDays: 33, keyLength: 7, label: { day: "2-digit", month: "2-digit" } },
+  year: { period: "month", lookbackDays: 367, keyLength: 4, label: { month: "short" } },
+};
+
 const styles = `
   :host{display:block;height:100%;overflow:auto;background:#0b1420;color:#e8f0f9;
     font:15px system-ui,sans-serif;color-scheme:dark;--border:#2c4054}
@@ -28,6 +34,13 @@ const styles = `
   .row span{color:#bccedf;overflow-wrap:anywhere}
   output{font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
   article output{color:var(--accent)}
+  .consumption{margin-bottom:16px}
+  .chart-bars{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(58px,1fr);
+    gap:6px;overflow-x:auto;margin:8px 0 0;padding:0 0 8px;list-style:none}
+  .chart-bars li{display:grid;grid-template-rows:auto 100px auto;gap:4px;text-align:center;font-size:12px}
+  .chart-bar{display:flex;align-items:end;justify-content:center}
+  .chart-bar span{width:70%;background:#7de3ca;border-radius:4px 4px 0 0}
+  .chart-summary{margin:0;color:#e8f0f9}
   .efficiency{margin-bottom:16px}
   .efficiency-data{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:4px 24px}
   .efficiency-data .row{display:grid;gap:4px}
@@ -63,6 +76,7 @@ class HofmanAvarmaPanel extends HTMLElement {
     this._hass = hass;
     this.refresh();
     this.loadEntityBindings();
+    this.loadConsumption();
   }
 
   set narrow(narrow) {
@@ -87,6 +101,7 @@ class HofmanAvarmaPanel extends HTMLElement {
     if (!this.shadowRoot) this.render();
     this.refresh();
     this.loadEntityBindings();
+    this.loadConsumption();
   }
 
   get entities() {
@@ -106,6 +121,7 @@ class HofmanAvarmaPanel extends HTMLElement {
     } finally {
       this.loadingBindings = false;
       this.refresh();
+      this.loadConsumption();
     }
   }
 
@@ -176,6 +192,16 @@ class HofmanAvarmaPanel extends HTMLElement {
           <p class="note">Wärmeleistung aus Durchfluss und Spreizung geschätzt. Die Jahresbilanz beginnt mit der Aufzeichnung.</p>
         </section>
 
+        <section class="box consumption" aria-labelledby="consumption-title">
+          <h2 id="consumption-title">Stromverbrauch</h2>
+          <div class="controls" role="group" aria-label="Zeitraum">
+            <button type="button" data-consumption="day" aria-pressed="true">Tag</button>
+            <button type="button" data-consumption="month" aria-pressed="false">Monat</button>
+            <button type="button" data-consumption="year" aria-pressed="false">Jahr</button>
+          </div>
+          <p class="chart-summary" role="status"></p>
+          <ul class="chart-bars" aria-label="Verbrauch je Intervall in kWh"></ul>
+        </section>
         <section class="box">
           <h2>Betriebsdaten</h2>
           ${row("status", "Wärmepumpenstatus")}
@@ -194,6 +220,18 @@ class HofmanAvarmaPanel extends HTMLElement {
           </details>
         </section>
       </main>`;
+    this.chartBars = root.querySelector(".chart-bars");
+    this.chartSummary = root.querySelector(".chart-summary");
+    this.periodButtons = [...root.querySelectorAll("[data-consumption]")];
+    for (const button of this.periodButtons) {
+      button.addEventListener("click", () => {
+        this.consumptionView = button.dataset.consumption;
+        for (const choice of this.periodButtons) {
+          choice.setAttribute("aria-pressed", String(choice === button));
+        }
+        this.loadConsumption(true);
+      });
+    }
     this.outputs = [...root.querySelectorAll("output")];
     this.switches = [...root.querySelectorAll("[data-switch]")];
     this.heatForm = root.querySelector(".heat-form");
@@ -221,6 +259,80 @@ class HofmanAvarmaPanel extends HTMLElement {
       }
     });
     this.heatButton.addEventListener("click", () => this.openHeatControl());
+  }
+
+  async loadConsumption(force = false) {
+    const entityId = this.entities.meterEnergy;
+    if (!this.isConnected || !this.chartBars || !this._hass?.callWS || !entityId) return;
+
+    const view = this.consumptionView ?? "day";
+    const { period, lookbackDays, keyLength, label } = consumptionPeriods[view];
+    const now = new Date();
+    const timeZone = this._hass.config.time_zone;
+    const dateKey = new Intl.DateTimeFormat("sv-SE", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    });
+    const currentKey = dateKey.format(now).slice(0, keyLength);
+    const requestKey = `${entityId}/${view}/${currentKey}`;
+    if (!force && requestKey === this.consumptionRequestKey &&
+        now.getTime() < this.nextConsumptionRefresh) return;
+
+    const request = Symbol();
+    this.consumptionRequest = request;
+    this.consumptionRequestKey = requestKey;
+    this.nextConsumptionRefresh = now.getTime() + 300000;
+    this.chartBars.replaceChildren();
+    this.chartSummary.textContent = "Verbrauchsdaten werden geladen …";
+
+    try {
+      const result = await this._hass.callWS({
+        type: "recorder/statistics_during_period",
+        start_time: new Date(now.getTime() - lookbackDays * 86400000).toISOString(),
+        end_time: now.toISOString(),
+        statistic_ids: [entityId],
+        period,
+        types: ["change"],
+        units: { energy: "kWh" },
+      });
+      if (request !== this.consumptionRequest || !this.isConnected) return;
+
+      const rows = (result[entityId] ?? []).filter(({ start, change }) =>
+        Number.isFinite(start) && Number.isFinite(change) && change >= 0 &&
+        dateKey.format(start).slice(0, keyLength) === currentKey
+      );
+      if (!rows.length) {
+        this.chartSummary.textContent = "Für diesen Zeitraum sind keine Verbrauchsdaten vorhanden.";
+        return;
+      }
+
+      const formatter = new Intl.DateTimeFormat("de-AT", { ...label, timeZone });
+      const maximum = Math.max(...rows.map(row => row.change)) || 1;
+      const total = rows.reduce((sum, row) => sum + row.change, 0);
+      this.chartSummary.textContent = `${numberFormat.format(total)} kWh erfasst`;
+
+      for (const { start, change } of rows) {
+        const name = formatter.format(start);
+        const value = numberFormat.format(change);
+        const item = document.createElement("li");
+        const amount = document.createElement("span");
+        const track = document.createElement("div");
+        const bar = document.createElement("span");
+        const caption = document.createElement("span");
+        amount.textContent = value;
+        caption.textContent = name;
+        item.title = `${name} · ${value} kWh`;
+        track.className = "chart-bar";
+        track.setAttribute("aria-hidden", "true");
+        bar.style.height = `${change / maximum * 100}%`;
+        track.append(bar);
+        item.append(amount, track, caption);
+        this.chartBars.append(item);
+      }
+    } catch {
+      if (request === this.consumptionRequest) {
+        this.chartSummary.textContent = "Die Verbrauchsdaten konnten nicht geladen werden.";
+      }
+    }
   }
 
   openHeatControl() {
