@@ -1,0 +1,17 @@
+{
+  "domain": "hofman_avarma",
+  "name": "Hofman Avarma",
+  "codeowners": [
+    "@S4tefan"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "modbus",
+    "panel_custom"
+  ],
+  "documentation": "https://github.com/S4tefan/RS-WP",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/S4tefan/RS-WP/issues",
+  "version": "2.0.10"
+}
