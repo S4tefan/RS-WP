@@ -32,7 +32,6 @@ const styles = `
   .efficiency-data{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:4px 24px}
   .efficiency-data .row{display:grid;gap:4px}
   .efficiency-data output{font-size:23px;color:#7de3ca}
-  .sections{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   .controls{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
   button{font:inherit;border:1px solid #45617c;background:#1a3047;color:#fff;
     border-radius:8px;min-height:44px;padding:8px 12px}
@@ -49,7 +48,7 @@ const styles = `
   details{margin-top:16px} summary{cursor:pointer;font-weight:650;padding:4px 0}
   .note{font-size:13px;margin:12px 0 0}
   @media(max-width:750px){
-    .chain,.sections{grid-template-columns:1fr}.chain{gap:14px;margin-left:10px}
+    .chain{grid-template-columns:1fr}.chain{gap:14px;margin-left:10px}
     .chain::before,.chain::after{left:-10px;right:auto;width:24px;height:53%;border-left-color:#71bdf0}
     .chain::before{top:7%}.chain::after{bottom:7%;border-left-color:#b990fa}
   }
@@ -119,6 +118,23 @@ class HofmanAvarmaPanel extends HTMLElement {
         <h1>Arbeitsstatus</h1>
         <p>Wärmepumpe · Livewerte</p>
         <p class="data-status" role="status" hidden></p>
+        <section class="box">
+          <h2>Bedienung</h2>
+          <div class="controls">
+            <button type="button" data-switch="power">Wärmepumpe</button>
+            <button type="button" data-switch="auto">Auto-Frequenz</button>
+          </div>
+          ${row("setHeat", "Heizsollwert laut Wärmepumpe", "°C")}
+          <form class="heat-form">
+            <input type="number" inputmode="numeric" aria-label="Heizsollwert in Grad Celsius" required>
+            <span>°C</span>
+            <button type="button" data-heat-step="down" aria-label="Heizsollwert senken">▼</button>
+            <button type="button" data-heat-step="up" aria-label="Heizsollwert erhöhen">▲</button>
+            <button type="submit">Übernehmen</button>
+            <button type="button" class="heat-control">Verlauf</button>
+          </form>
+          <p class="message" role="status"></p>
+        </section>
         <section class="scheme" aria-label="Anlagenschema">
           <div class="chain">
             <article class="air">
@@ -160,42 +176,23 @@ class HofmanAvarmaPanel extends HTMLElement {
           <p class="note">Wärmeleistung aus Durchfluss und Spreizung geschätzt. Die Jahresbilanz beginnt mit der Aufzeichnung.</p>
         </section>
 
-        <div class="sections">
-          <section class="box">
-            <h2>Bedienung</h2>
-            <div class="controls">
-              <button type="button" data-switch="power">Wärmepumpe</button>
-              <button type="button" data-switch="auto">Auto-Frequenz</button>
-            </div>
-            ${row("setHeat", "Heizsollwert laut Wärmepumpe", "°C")}
-            <form class="heat-form">
-              <input type="number" inputmode="numeric" aria-label="Heizsollwert in Grad Celsius" required>
-              <span>°C</span>
-              <button type="button" data-heat-step="down" aria-label="Heizsollwert senken">▼</button>
-              <button type="button" data-heat-step="up" aria-label="Heizsollwert erhöhen">▲</button>
-              <button type="submit">Übernehmen</button>
-              <button type="button" class="heat-control">Verlauf</button>
-            </form>
-            <p class="message" role="status"></p>
-          </section>
-          <section class="box">
-            <h2>Betriebsdaten</h2>
-            ${row("status", "Wärmepumpenstatus")}
-            ${row("mode", "Modusvorgabe")}
-            ${row("activeMode", "Aktiver Modus")}
-            ${row("pumpStatus", "Pumpen und Komponenten")}
-            <p class="note">Status und Modi werden als Registerwerte angezeigt.</p>
-            <details>
-              <summary>Weitere Messwerte und Einstellungen</summary>
-              ${row("dhw", "Brauchwassertemperatur am Gerät", "°C")}
-              ${row("hysteresis", "Heizhysterese", "°C")}
-              ${row("minPump", "Min. Pumpendrehzahl", "%")}
-              ${row("minHz", "Min. Kompressorfrequenz", "Hz")}
-              ${row("maxHz", "Max. Kompressorfrequenz", "Hz")}
-              ${row("setHz", "Frequenzvorgabe", "Hz")}
-            </details>
-          </section>
-        </div>
+        <section class="box">
+          <h2>Betriebsdaten</h2>
+          ${row("status", "Wärmepumpenstatus")}
+          ${row("mode", "Modusvorgabe")}
+          ${row("activeMode", "Aktiver Modus")}
+          ${row("pumpStatus", "Pumpen und Komponenten")}
+          <p class="note">Status und Modi werden als Registerwerte angezeigt.</p>
+          <details>
+            <summary>Weitere Messwerte und Einstellungen</summary>
+            ${row("dhw", "Brauchwassertemperatur am Gerät", "°C")}
+            ${row("hysteresis", "Heizhysterese", "°C")}
+            ${row("minPump", "Min. Pumpendrehzahl", "%")}
+            ${row("minHz", "Min. Kompressorfrequenz", "Hz")}
+            ${row("maxHz", "Max. Kompressorfrequenz", "Hz")}
+            ${row("setHz", "Frequenzvorgabe", "Hz")}
+          </details>
+        </section>
       </main>`;
     this.outputs = [...root.querySelectorAll("output")];
     this.switches = [...root.querySelectorAll("[data-switch]")];

@@ -39,7 +39,8 @@ class AvarmaCoordinator(DataUpdateCoordinator):
         self.client = AvarmaClient(entry.data)
         self.meter = entry.data["meter"]
         self.lock = asyncio.Lock()
-        self.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.energy")
+        # Start a new balance after correcting the supply and return registers.
+        self.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.energy_corrected")
         self.balance = {}
         self.previous = None
         self.last_saved = None
