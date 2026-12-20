@@ -1,4 +1,5 @@
 """Install Hofman Avarma entities and the sidebar view."""
+import json
 from pathlib import Path
 
 from homeassistant.components import frontend, websocket_api
@@ -11,6 +12,7 @@ from .coordinator import AvarmaCoordinator
 
 PANEL = "hofman-avarma"
 MODULE_URL = "/hofman_avarma_static/panel.js"
+METER_ENERGY_ENTITY = "sensor.stromzahler_warmepumpe_energy"
 PLATFORMS = ("sensor", "switch", "number")
 ENTITY_KEYS = {
     "sensor": (*SENSORS, *EFFICIENCY),
@@ -28,7 +30,10 @@ async def async_get_panel_entities(hass, connection, msg):
     for entry in hass.config_entries.async_entries(DOMAIN):
         if not getattr(entry, "runtime_data", None):
             continue
-        entities = {"meterPower": entry.data["meter"]}
+        entities = {
+            "meterPower": entry.data["meter"],
+            "meterEnergy": METER_ENERGY_ENTITY,
+        }
         for platform, keys in ENTITY_KEYS.items():
             for key in keys:
                 entity_id = registry.async_get_entity_id(platform, DOMAIN, f"{entry.entry_id}_{key}")
@@ -40,6 +45,9 @@ async def async_get_panel_entities(hass, connection, msg):
 
 
 async def async_setup(hass, config):
+    manifest_path = Path(__file__).with_name("manifest.json")
+    manifest = await hass.async_add_executor_job(manifest_path.read_text, "utf-8")
+    hass.data[__name__ + ".version"] = json.loads(manifest)["version"]
     websocket_api.async_register_command(hass, async_get_panel_entities)
     await hass.http.async_register_static_paths([
         StaticPathConfig(MODULE_URL, str(Path(__file__).with_name("panel.js")), False)
@@ -56,7 +64,10 @@ async def async_setup_entry(hass, entry):
         raise
     entry.runtime_data = coordinator
     registry = er.async_get(hass)
-    entities = {"meterPower": entry.data["meter"]}
+    entities = {
+        "meterPower": entry.data["meter"],
+        "meterEnergy": METER_ENERGY_ENTITY,
+    }
     for platform, keys in ENTITY_KEYS.items():
         for key in keys:
             registered = registry.async_get_or_create(
@@ -65,14 +76,15 @@ async def async_setup_entry(hass, entry):
             )
             entities[key] = registered.entity_id
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    version = hass.data[__name__ + ".version"]
     await async_register_panel(
         hass,
         frontend_url_path=PANEL,
         webcomponent_name="hofman-avarma-panel",
         sidebar_title="Hofman Avarma",
         sidebar_icon="mdi:heat-pump",
-        module_url=f"{MODULE_URL}?v=2.0.4",
-        config={"entities": entities},
+        module_url=f"{MODULE_URL}?v={version}",
+        config={"entities": entities, "version": version},
     )
     return True
 

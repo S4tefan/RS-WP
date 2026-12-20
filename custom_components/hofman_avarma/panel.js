@@ -6,6 +6,7 @@ const styles = `
   *{box-sizing:border-box}
   header{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--border)}
   header strong{font-size:17px}
+  .version{margin-inline-start:8px;font-size:12px;font-weight:400;opacity:.75}
   main{max-width:1120px;margin:auto;padding:clamp(16px,4vw,36px)}
   h1{font-size:clamp(28px,5vw,39px);margin:0 0 7px;letter-spacing:-.03em}
   h2{font-size:20px;margin:0 0 14px}
@@ -38,6 +39,12 @@ const styles = `
   button{cursor:pointer} button:disabled{opacity:.55;cursor:default}
   button[aria-pressed=true]{background:#244f50;border-color:#76d5c2}
   :focus-visible{outline:2px solid #8ad5ff;outline-offset:3px}
+  .heat-form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
+  .heat-form input{width:4rem;min-height:44px;box-sizing:border-box;font:inherit;
+    color:inherit;background:#1a3047;border:1px solid #45617c;border-radius:8px;padding:4px;
+    text-align:center;appearance:textfield}
+  .heat-form input::-webkit-inner-spin-button,.heat-form input::-webkit-outer-spin-button{
+    appearance:none;margin:0}
   .message{margin:12px 0 0;min-height:1.4em}
   details{margin-top:16px} summary{cursor:pointer;font-weight:650;padding:4px 0}
   .note{font-size:13px;margin:12px 0 0}
@@ -66,6 +73,7 @@ class HofmanAvarmaPanel extends HTMLElement {
 
   set panel(panel) {
     this.panelEntities = panel?.config?.entities ?? {};
+    this.version = panel?.config?.version ?? "";
     this.refresh();
   }
 
@@ -106,7 +114,7 @@ class HofmanAvarmaPanel extends HTMLElement {
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `
       <style>${styles}</style>
-      <header><ha-menu-button></ha-menu-button><strong>Hofman Avarma</strong></header>
+      <header><ha-menu-button></ha-menu-button><strong>Hofman Avarma<span class="version"></span></strong></header>
       <main>
         <h1>Arbeitsstatus</h1>
         <p>Wärmepumpe · Livewerte</p>
@@ -142,6 +150,7 @@ class HofmanAvarmaPanel extends HTMLElement {
             ${row("jaz", "JAZ laufendes Kalenderjahr")}
             ${row("thermalPower", "Wärmeleistung", "kW")}
             ${row("meterPower", "Elektrische Leistung", "kW")}
+            ${row("meterEnergy", "Gesamtstromverbrauch", "kWh")}
           </div>
           <details>
             <summary>Energie im laufenden Kalenderjahr</summary>
@@ -159,7 +168,14 @@ class HofmanAvarmaPanel extends HTMLElement {
               <button type="button" data-switch="auto">Auto-Frequenz</button>
             </div>
             ${row("setHeat", "Heizsollwert laut Wärmepumpe", "°C")}
-            <button type="button" class="heat-control">Heizsollwert ändern</button>
+            <form class="heat-form">
+              <input type="number" inputmode="numeric" aria-label="Heizsollwert in Grad Celsius" required>
+              <span>°C</span>
+              <button type="button" data-heat-step="down" aria-label="Heizsollwert senken">▼</button>
+              <button type="button" data-heat-step="up" aria-label="Heizsollwert erhöhen">▲</button>
+              <button type="submit">Übernehmen</button>
+              <button type="button" class="heat-control">Verlauf</button>
+            </form>
             <p class="message" role="status"></p>
           </section>
           <section class="box">
@@ -183,9 +199,30 @@ class HofmanAvarmaPanel extends HTMLElement {
       </main>`;
     this.outputs = [...root.querySelectorAll("output")];
     this.switches = [...root.querySelectorAll("[data-switch]")];
+    this.heatForm = root.querySelector(".heat-form");
+    this.heatInput = this.heatForm.querySelector("input");
+    this.heatSubmit = this.heatForm.querySelector('[type="submit"]');
+    this.heatArrows = [...this.heatForm.querySelectorAll("[data-heat-step]")];
     this.heatButton = root.querySelector(".heat-control");
     this.message = root.querySelector(".message");
     this.switches.forEach(button => button.addEventListener("click", () => this.toggle(button.dataset.switch)));
+    this.heatInput.addEventListener("input", () => { this.heatDraft = true; });
+    for (const button of this.heatArrows) {
+      button.addEventListener("click", () => {
+        if (button.dataset.heatStep === "up") this.heatInput.stepUp();
+        else this.heatInput.stepDown();
+        this.heatDraft = true;
+      });
+    }
+    this.heatForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!this.heatInput.reportValidity()) return;
+      const value = this.heatInput.valueAsNumber;
+      if (await this.call("heatControl", "number", "set_value", { value })) {
+        this.heatDraft = false;
+        this.refresh();
+      }
+    });
     this.heatButton.addEventListener("click", () => this.openHeatControl());
   }
 
@@ -216,7 +253,9 @@ class HofmanAvarmaPanel extends HTMLElement {
   }
 
   refresh() {
-    if (!this.shadowRoot || !this._hass) return;
+    if (!this.shadowRoot) return;
+    this.shadowRoot.querySelector(".version").textContent = this.version ? `v${this.version}` : "";
+    if (!this._hass) return;
     const menu = this.shadowRoot.querySelector("ha-menu-button");
     menu.hass = this._hass;
     menu.narrow = Boolean(this._narrow);
@@ -242,6 +281,15 @@ class HofmanAvarmaPanel extends HTMLElement {
           continue;
         }
       }
+      if (key === "meterEnergy") {
+        const inputUnit = this._hass.states?.[this.entities[key]]?.attributes?.unit_of_measurement;
+        const toKwh = { Wh: 0.001, kWh: 1, MWh: 1000 };
+        if (number === null || !Object.hasOwn(toKwh, inputUnit)) {
+          output.textContent = "—";
+          continue;
+        }
+        number *= toKwh[inputUnit];
+      }
       const value = number !== null
         ? numberFormat.format(number)
         : this.available(key) ? this.state(key) : "—";
@@ -255,7 +303,21 @@ class HofmanAvarmaPanel extends HTMLElement {
       button.setAttribute("aria-pressed", String(value === "on"));
       button.textContent = `${label} · ${value === "on" ? "Ein" : value === "off" ? "Aus" : "—"}`;
     }
-    this.heatButton.disabled = !this.available("heatControl") || Boolean(this.pending);
+    const heatEntity = this._hass.states[this.entities.heatControl];
+    const heatDisabled = !this.available("heatControl") || Boolean(this.pending);
+    this.heatInput.disabled = heatDisabled;
+    this.heatSubmit.disabled = heatDisabled;
+    this.heatButton.disabled = heatDisabled;
+    for (const button of this.heatArrows) button.disabled = heatDisabled;
+    if (heatEntity) {
+      const { min, max, step } = heatEntity.attributes;
+      this.heatInput.min = min;
+      this.heatInput.max = max;
+      this.heatInput.step = step;
+    }
+    if (!this.heatDraft) {
+      this.heatInput.value = this.available("heatControl") ? heatEntity.state : "";
+    }
     if (!this.available("heatControl") && !this.message.textContent) {
       this.message.textContent = "Sollwertsteuerung derzeit nicht verfügbar.";
     } else if (this.available("heatControl") &&
@@ -282,6 +344,7 @@ class HofmanAvarmaPanel extends HTMLElement {
     try {
       await this._hass.callService(domain, service, { entity_id: this.entities[key], ...fields });
       this.message.textContent = "Befehl gesendet. Den Gerätezustand zeigen die Livewerte.";
+      return true;
     } catch (error) {
       this.message.textContent = `Befehl fehlgeschlagen: ${error?.message || "Home Assistant meldet einen Fehler."}`;
     } finally {
